@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PMI</title>
+<meta name="description" content="宮工房 PMI — 毎日10件のオフィスデザイン事例">
+<meta name="theme-color" content="#121212">
+<meta name="robots" content="noindex,nofollow">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PMI">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div id="header">
+  <span id="hd-title">PMI</span>
+  <span id="hd-date"></span>
+  <span id="hd-new"></span>
+</div>
+
+<div id="main">
+  <div id="view-today" class="view on"></div>
+  <div id="view-col"   class="view"></div>
+</div>
+
+<div id="tabbar">
+  <button class="tab on" id="tab-today" onclick="switchTab('today')">
+    <span class="tab-icon">📐</span>
+    <span class="tab-label">今日</span>
+  </button>
+  <button class="tab" id="tab-col" onclick="switchTab('col')">
+    <span class="tab-icon">❤️</span>
+    <span class="tab-label">コレクション</span>
+    <span class="tab-badge" id="tab-badge-col"></span>
+  </button>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="backend.js"></script>
+<script src="app.js"></script>
+<script>
+if ("serviceWorker" in navigator && location.protocol === "https:")
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
+</body>
+</html>
