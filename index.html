@@ -5,37 +5,49 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>PMI</title>
 <meta name="description" content="宮工房 PMI — 毎日10件のオフィスデザイン事例">
-<meta name="theme-color" content="#121212">
+<meta name="theme-color" content="#0C0C0A">
 <meta name="robots" content="noindex,nofollow">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PMI">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@200;300;400;500;600;700&family=Noto+Sans+JP:wght@300;400;500;700&display=swap">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 
 <div id="header">
-  <span id="hd-title">PMI</span>
+  <span id="hd-logo">PMI</span>
   <span id="hd-date"></span>
   <span id="hd-new"></span>
+  <nav id="hd-nav">
+    <button class="hn on" id="hn-today"  onclick="switchTab('today')">今日</button>
+    <button class="hn"    id="hn-col"    onclick="switchTab('col')">コレクション <span class="hn-badge" id="hn-badge-col"></span></button>
+    <button class="hn"    id="hn-notes"  onclick="switchTab('notes')">日誌</button>
+  </nav>
 </div>
 
 <div id="main">
   <div id="view-today" class="view on"></div>
   <div id="view-col"   class="view"></div>
+  <div id="view-notes" class="view"></div>
 </div>
 
 <div id="tabbar">
   <button class="tab on" id="tab-today" onclick="switchTab('today')">
-    <span class="tab-icon">📐</span>
-    <span class="tab-label">今日</span>
+    <span class="ti">📐</span>
+    <span class="tl">今日</span>
   </button>
   <button class="tab" id="tab-col" onclick="switchTab('col')">
-    <span class="tab-icon">❤️</span>
-    <span class="tab-label">コレクション</span>
+    <span class="ti">❤️</span>
+    <span class="tl">コレクション</span>
     <span class="tab-badge" id="tab-badge-col"></span>
+  </button>
+  <button class="tab" id="tab-notes" onclick="switchTab('notes')">
+    <span class="ti">📝</span>
+    <span class="tl">日誌</span>
   </button>
 </div>
 

@@ -1,352 +1,318 @@
-/* PMI — アプリロジック */
-(() => {
 "use strict";
 
-/* =====================================================================
-   状態
-   ===================================================================== */
-let st = {
-  today:      [],  // 今日の10件
-  hearts:     {},  // { url: snapshot }
-  notes:      {},  // { url: body }
-  tab:        "today",
-  loading:    true,
-  error:      null,
+/* ─── state ─────────────────────────────── */
+const st = {
+  today:    [],   // [{url,name,source,photos,tags,meta}]
+  hearts:   {},   // { url: snapshot }
+  colOrder: [],   // ordered urls for collection tab
+  noteOpen: null, // url of card whose editor is open
 };
 
-/* =====================================================================
-   ユーティリティ
-   ===================================================================== */
-function $(id){ return document.getElementById(id); }
+/* ─── helpers ───────────────────────────── */
+const $ = id => document.getElementById(id);
+const esc = s => (s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 
-let toastTimer;
+let _toastTimer;
 function toast(msg) {
   const el = $("toast");
   el.textContent = msg;
   el.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(() => el.classList.remove("show"), 1800);
 }
 
-function dateLabel(iso) {
+function fmtDate(iso) {
   const d = new Date(iso);
-  const days = ["日","月","火","水","木","金","土"];
-  return `${d.getMonth()+1}.${d.getDate()} ${days[d.getDay()]}`;
+  return d.toLocaleDateString("ja-JP", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" });
 }
 
-/* =====================================================================
-   初期化
-   ===================================================================== */
+/* ─── tabs ───────────────────────────────── */
+function switchTab(name) {
+  ["today","col","notes"].forEach(t => {
+    document.querySelector(`#view-${t}`)?.classList.toggle("on", t === name);
+    const tb = $(`tab-${t}`);
+    if (tb) tb.classList.toggle("on", t === name);
+    const hn = $(`hn-${t}`);
+    if (hn) hn.classList.toggle("on", t === name);
+  });
+  if (name === "col")   renderCollections();
+  if (name === "notes") renderNotes();
+}
+
+/* ─── init ───────────────────────────────── */
 async function init() {
+  // date header
+  const now = new Date();
+  const dStr = now.toLocaleDateString("ja-JP", { month:"numeric", day:"numeric", weekday:"short" });
+  $("hd-date").textContent = dStr;
+
   try {
     await PMI.session();
-    const [today, hearts, notes] = await Promise.all([
-      PMI.loadToday(),
-      PMI.loadHearts(),
-      PMI.loadNotes(),
-    ]);
-    st.today  = today;
+    const [data, hearts] = await Promise.all([PMI.loadToday(), PMI.loadHearts()]);
     st.hearts = hearts;
-    st.notes  = notes;
-    st.loading = false;
+    st.colOrder = Object.keys(hearts);
+    updateBadges();
+
+    if (!data || !data.properties?.length) {
+      $("view-today").innerHTML =
+        `<div class="empty"><div class="empty-icon">📐</div>
+         <div class="empty-title">まだデータがありません</div>
+         <div class="empty-sub">毎朝9時に自動収集されます</div></div>`;
+      return;
+    }
+
+    st.today = data.properties;
+    const freshDate = new Date(data.date);
+    const isToday = freshDate.toDateString() === now.toDateString();
+    $("hd-new").textContent = isToday ? `${data.properties.length} new` : "";
+
+    renderToday();
   } catch(e) {
-    st.loading = false;
-    st.error = e.message || "読み込みに失敗しました";
+    $("view-today").innerHTML =
+      `<div class="empty"><div class="empty-icon">⚠️</div>
+       <div class="empty-title">読み込みエラー</div>
+       <div class="empty-sub">${esc(e.message)}</div></div>`;
   }
-
-  // ヘッダー日付（今日）
-  const d = new Date();
-  $("hd-date").textContent = dateLabel(d.toISOString());
-
-  // NEW バッジ（今日の中で is_new なもの）
-  const nc = st.today.filter(p => p.is_new).length;
-  if (nc > 0) { $("hd-new").textContent = `NEW ${nc}`; $("hd-new").style.display = "block"; }
-
-  renderToday();
-  renderColBadge();
 }
 
-/* =====================================================================
-   今日のカード一覧
-   ===================================================================== */
+/* ─── today ──────────────────────────────── */
 function renderToday() {
   const wrap = $("view-today");
-
-  if (st.loading) {
-    wrap.innerHTML = `<div class="spinner-wrap"><div class="spinner"></div></div>`;
-    return;
-  }
-  if (st.error) {
-    wrap.innerHTML = `<div class="empty">
-      <div class="empty-ico">⚠️</div>
-      <div class="empty-title">読み込みに失敗</div>
-      <div class="empty-sub">${st.error}</div>
-    </div>`;
-    return;
-  }
-  if (!st.today.length) {
-    wrap.innerHTML = `<div class="empty">
-      <div class="empty-ico">🏢</div>
-      <div class="empty-title">今日のデータはまだありません</div>
-      <div class="empty-sub">ルーチンが毎朝9:00に<br>18サイトから10件を収集します</div>
-    </div>`;
-    return;
-  }
-
-  wrap.innerHTML = "";
-  st.today.forEach(p => wrap.appendChild(buildCard(p)));
+  wrap.innerHTML = st.today.map((p, i) => buildCard(p, i === 0)).join("");
+  // restore existing notes
+  st.today.forEach(p => {
+    const note = PMI._noteCache?.[p.url];
+    if (note) showNotePreview(p.url, note);
+  });
 }
 
-function buildCard(p) {
-  const url   = p.url || "";
-  const isH   = !!st.hearts[url];
-  const note  = st.notes[url] || "";
-  const hasN  = note.length > 0;
-  const photos = Array.isArray(p.photos) ? p.photos : [];
+function buildCard(p, isHero = false) {
+  const slides = (p.photos || []).map(src =>
+    `<div class="car-slide"><img src="${esc(src)}" alt="${esc(p.name)}" loading="lazy"></div>`
+  ).join("") || `<div class="car-slide" style="display:flex;align-items:center;justify-content:center;color:var(--text3);font-size:28px">📷</div>`;
 
-  /* ---- carousel ---- */
-  let carHtml = "";
-  if (photos.length > 0) {
-    const slides = photos.map((u, i) => `
-      <div class="car-slide">
-        <img src="${esc(u)}"
-          onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"
-          loading="lazy" alt="">
-        <div class="car-fb" style="display:none">🏢</div>
-      </div>`).join("");
+  const dots = (p.photos || []).length > 1
+    ? `<div class="car-dots">${(p.photos).map((_,i) =>
+        `<div class="car-dot${i===0?" on":""}"></div>`).join("")}</div>` : "";
 
-    const counter = photos.length > 1
-      ? `<div class="car-counter" id="cnt-${esc(url)}">1/${photos.length}</div>` : "";
-    const dots = photos.length > 1
-      ? `<div class="car-dots">${photos.map((_,i) =>
-          `<div class="dot${i===0?" on":""}" id="dot-${esc(url)}-${i}"></div>`).join("")}</div>`
-      : "";
+  const count = (p.photos || []).length > 1
+    ? `<div class="car-count">1 / ${p.photos.length}</div>` : "";
 
-    carHtml = `
-      <div class="carousel">
-        <div class="car-track" id="car-${esc(url)}"
-          onscroll="onCarScroll(this,'${esc(url)}',${photos.length})">${slides}</div>
-        ${counter}${dots}
-        ${p.is_new ? '<div class="new-badge">NEW</div>' : ""}
-      </div>`;
-  } else {
-    carHtml = `
-      <div class="no-photo">🏢</div>`;
-  }
+  const isHeart = !!st.hearts[p.url];
+  const tags = (p.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join("");
+  const tagsHtml = tags ? `<div class="card-tags">${tags}</div>` : "";
+  const descHtml = p.meta
+    ? `<div class="card-desc" id="desc-${CSS.escape(p.url)}">${esc(p.meta)}</div>` : "";
 
-  /* ---- tags ---- */
-  const tagsHtml = (Array.isArray(p.tags) && p.tags.length)
-    ? p.tags.map(t => `<span class="tag">${esc(t)}</span>`).join("") : "";
-
-  /* ---- meta ---- */
-  const metaHtml = p.meta ? `<div class="card-meta">${esc(p.meta)}</div>` : "";
-
-  const el = document.createElement("div");
-  el.className = "card";
-  el.id = `card-${esc(url)}`;
-  el.innerHTML = `
-    ${carHtml}
-    <div class="card-body">
-      <div class="card-src">${esc(p.source || "")}</div>
-      <div class="card-name">${esc(p.name || "(名称不明)")}</div>
-      ${tagsHtml ? `<div class="card-tags">${tagsHtml}</div>` : ""}
-      ${metaHtml}
-      <div class="note-wrap">
-        <div class="note-show${hasN?" on":""}" id="ns-${esc(url)}">${esc(note)}</div>
-        <div class="note-editor" id="ne-${esc(url)}">
-          <textarea class="note-ta" id="nta-${esc(url)}"
-            placeholder="感想を書く..."
-            oninput="onNoteInput('${esc(url)}')"
-          >${esc(note)}</textarea>
-          <div class="note-bar">
-            <button class="note-done" onclick="closeNote('${esc(url)}')">完了</button>
-          </div>
-        </div>
-      </div>
-      <div class="card-acts">
-        <button class="act act-default${isH?" heart-on":""}" id="hb-${esc(url)}"
-          onclick="onHeart('${esc(url)}')">
-          ${isH?"♥":"♡"} コレクション
-        </button>
-        <button class="act act-default${hasN?" note-on":""}" id="nb-${esc(url)}"
-          onclick="onNote('${esc(url)}')">
-          ✏ 感想
-        </button>
-        <a href="${esc(url)}" target="_blank" rel="noopener" class="act act-default">
-          ↗ サイト
-        </a>
-      </div>
-    </div>`;
-  return el;
+  return `
+<div class="card" data-url="${esc(p.url)}">
+  <div class="carousel">
+    <div class="car-track" onscroll="onCarScroll(this, '${esc(p.url)}')">
+      ${slides}
+    </div>
+    ${dots}${count}
+    <button class="card-heart-btn${isHeart?" on":""}" onclick="onHeart('${esc(p.url)}')" aria-label="コレクション">
+      ${isHeart?"❤️":"🤍"}
+    </button>
+    ${isHero ? "" : ""}
+  </div>
+  <div class="card-body">
+    <div class="card-source">${esc(p.source)}</div>
+    <div class="card-name">${esc(p.name)}</div>
+    ${tagsHtml}
+    ${descHtml}
+  </div>
+  <div class="note-area" id="note-area-${CSS.escape(p.url)}"></div>
+  <div class="card-actions">
+    <button class="btn btn-heart${isHeart?" on":""}" id="btn-heart-${CSS.escape(p.url)}" onclick="onHeart('${esc(p.url)}')">
+      <span>${isHeart?"❤️":"🤍"}</span> <span>${isHeart?"コレクション済み":"コレクション"}</span>
+    </button>
+    <button class="btn btn-ghost" onclick="onNote('${esc(p.url)}')">✏ 感想</button>
+    <a href="${esc(p.url)}" target="_blank" rel="noopener" class="btn-link">↗ サイト</a>
+  </div>
+</div>`;
 }
 
-/* =====================================================================
-   カルーセル
-   ===================================================================== */
-function onCarScroll(track, url, total) {
+/* ─── carousel scroll ────────────────────── */
+function onCarScroll(track, url) {
   const idx = Math.round(track.scrollLeft / track.clientWidth);
-  const cnt = $(`cnt-${url}`);
-  if (cnt) cnt.textContent = `${idx+1}/${total}`;
-  for (let i = 0; i < total; i++) {
-    const d = $(`dot-${url}-${i}`);
-    if (d) d.className = "dot" + (i === idx ? " on" : "");
+  const card = track.closest(".card");
+  card.querySelectorAll(".car-dot").forEach((d, i) => d.classList.toggle("on", i === idx));
+  const count = card.querySelector(".car-count");
+  if (count) count.textContent = `${idx+1} / ${track.children.length}`;
+}
+
+/* ─── heart ──────────────────────────────── */
+async function onHeart(url) {
+  const p = st.today.find(x => x.url === url) || (st.hearts[url] ? st.hearts[url] : null);
+  if (!p) return;
+  const wasHeart = !!st.hearts[url];
+  try {
+    await PMI.toggleHeart(url, wasHeart ? null : p);
+    if (wasHeart) {
+      delete st.hearts[url];
+      st.colOrder = st.colOrder.filter(u => u !== url);
+    } else {
+      st.hearts[url] = p;
+      st.colOrder.unshift(url);
+    }
+    updateBadges();
+    // update all matching buttons / overlays
+    document.querySelectorAll(`[data-url="${CSS.escape(url)}"]`).forEach(card => {
+      const isNow = !!st.hearts[url];
+      const overlay = card.querySelector(".card-heart-btn");
+      if (overlay) { overlay.classList.toggle("on", isNow); overlay.textContent = isNow ? "❤️" : "🤍"; }
+      const btn = card.querySelector(".btn-heart");
+      if (btn) { btn.classList.toggle("on", isNow); btn.innerHTML = `<span>${isNow?"❤️":"🤍"}</span> <span>${isNow?"コレクション済み":"コレクション"}</span>`; }
+    });
+    toast(wasHeart ? "コレクションから削除しました" : "コレクションに追加しました ❤️");
+  } catch(e) { toast("エラー: " + e.message); }
+}
+
+/* ─── note ───────────────────────────────── */
+async function onNote(url) {
+  if (st.noteOpen && st.noteOpen !== url) closeNote(st.noteOpen);
+  st.noteOpen = url;
+
+  const area = document.getElementById(`note-area-${CSS.escape(url)}`);
+  if (!area) return;
+
+  area.classList.add("open");
+  area.innerHTML = `<div class="spinner-wrap"><div class="spinner"></div></div>`;
+
+  try {
+    const existing = await PMI.loadNotes(url);
+    area.innerHTML = `
+      <div class="note-editor">
+        <textarea id="note-ta-${CSS.escape(url)}" placeholder="この事例へのメモ・気づきを残す…" rows="3">${esc(existing)}</textarea>
+        <div class="note-editor-row">
+          <button class="btn-cancel" onclick="closeNote('${esc(url)}')">キャンセル</button>
+          <button class="btn-save" onclick="saveNote('${esc(url)}')">保存</button>
+        </div>
+      </div>`;
+    const ta = document.getElementById(`note-ta-${CSS.escape(url)}`);
+    if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+  } catch(e) {
+    area.innerHTML = `<div class="empty-sub" style="padding:12px;color:var(--red)">${esc(e.message)}</div>`;
   }
 }
-window.onCarScroll = onCarScroll;
 
-/* =====================================================================
-   コレクション（ハート）
-   ===================================================================== */
-async function onHeart(url) {
-  const p = st.today.find(x => x.url === url);
-  const snapshot = p ? { source: p.source, name: p.name, url: p.url, photos: p.photos } : {};
-  try {
-    const added = await PMI.toggleHeart(url, snapshot);
-    if (added) { st.hearts[url] = snapshot; toast("コレクションに追加しました"); }
-    else        { delete st.hearts[url];     toast("コレクションから削除しました"); }
-    updateHeartBtn(url);
-    renderColBadge();
-  } catch(e) { toast(e.message || "エラーが発生しました"); }
-}
-window.onHeart = onHeart;
-
-function updateHeartBtn(url) {
-  const isH = !!st.hearts[url];
-  const btn = $(`hb-${url}`);
-  if (!btn) return;
-  btn.className = `act act-default${isH?" heart-on":""}`;
-  btn.textContent = (isH ? "♥" : "♡") + " コレクション";
+function closeNote(url) {
+  const area = document.getElementById(`note-area-${CSS.escape(url)}`);
+  if (area) { area.classList.remove("open"); area.innerHTML = ""; }
+  if (st.noteOpen === url) st.noteOpen = null;
 }
 
-/* =====================================================================
-   感想メモ
-   ===================================================================== */
-function onNote(url) {
-  const e = $(`ne-${url}`);
-  if (!e) return;
-  if (e.classList.contains("on")) { closeNote(url); return; }
-  e.classList.add("on");
-  const ta = $(`nta-${url}`);
-  if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
-}
-window.onNote = onNote;
-
-async function closeNote(url) {
-  const e = $(`ne-${url}`);
-  if (e) e.classList.remove("on");
-  const ta = $(`nta-${url}`);
+async function saveNote(url) {
+  const ta = document.getElementById(`note-ta-${CSS.escape(url)}`);
   if (!ta) return;
-  const body = ta.value;
+  const body = ta.value.trim();
   try {
     await PMI.saveNote(url, body);
-    if (body.trim()) st.notes[url] = body.trim();
-    else delete st.notes[url];
-    const show = $(`ns-${url}`);
-    const nbtn = $(`nb-${url}`);
-    if (show) {
-      show.textContent = body.trim();
-      show.className = `note-show${body.trim() ? " on" : ""}`;
-    }
-    if (nbtn) {
-      nbtn.className = `act act-default${body.trim() ? " note-on" : ""}`;
-    }
-  } catch(e2) { toast(e2.message || "保存に失敗しました"); }
+    if (!PMI._noteCache) PMI._noteCache = {};
+    PMI._noteCache[url] = body;
+    closeNote(url);
+    if (body) showNotePreview(url, body);
+    toast("保存しました ✓");
+  } catch(e) { toast("エラー: " + e.message); }
 }
-window.closeNote = closeNote;
 
-let noteTmr = {};
-function onNoteInput(url) {
-  clearTimeout(noteTmr[url]);
-  noteTmr[url] = setTimeout(() => {
-    const ta = $(`nta-${url}`);
-    if (!ta) return;
-    PMI.saveNote(url, ta.value).catch(() => {});
-    if (ta.value.trim()) st.notes[url] = ta.value.trim();
-    else delete st.notes[url];
-  }, 800);
+function showNotePreview(url, text) {
+  const area = document.getElementById(`note-area-${CSS.escape(url)}`);
+  if (!area || !text) return;
+  area.classList.add("open");
+  area.innerHTML = `<div class="note-preview" onclick="onNote('${esc(url)}')">${esc(text)}</div>`;
 }
-window.onNoteInput = onNoteInput;
 
-/* =====================================================================
-   コレクションタブ
-   ===================================================================== */
+/* ─── collections ────────────────────────── */
 function renderCollections() {
   const wrap = $("view-col");
-  const urls = Object.keys(st.hearts);
-
-  if (!urls.length) {
-    wrap.innerHTML = `<div class="empty">
-      <div class="empty-ico">❤️</div>
-      <div class="empty-title">まだコレクションなし</div>
-      <div class="empty-sub">カードの「♡ コレクション」を<br>タップすると保存されます</div>
+  if (!st.colOrder.length) {
+    wrap.innerHTML = `<div class="empty" style="grid-column:1/-1">
+      <div class="empty-icon">❤️</div>
+      <div class="empty-title">コレクションがありません</div>
+      <div class="empty-sub">気に入った事例の ❤️ を押すと保存されます</div>
     </div>`;
     return;
   }
+  wrap.innerHTML = `<div class="col-grid">` +
+    st.colOrder.filter(u => st.hearts[u]).map(url => {
+      const p = st.hearts[url];
+      const img = p.photos?.[0] ? `<img src="${esc(p.photos[0])}" alt="${esc(p.name)}" loading="lazy">` : "";
+      return `<div class="col-item" onclick="colOpen('${esc(url)}')">
+        ${img}
+        <div class="col-item-info">
+          <div class="col-item-source">${esc(p.source)}</div>
+          <div class="col-item-name">${esc(p.name)}</div>
+        </div>
+      </div>`;
+    }).join("") + `</div>`;
+}
 
-  wrap.innerHTML = `<div class="section-label">${urls.length}件のコレクション</div>
-    <div class="col-grid">
-      ${urls.map(url => {
-        const snap = st.hearts[url] || {};
-        const thumb = Array.isArray(snap.photos) && snap.photos[0] ? snap.photos[0] : "";
-        const src   = snap.source || "";
-        const name  = snap.name   || url;
-        return `<div class="col-card" onclick="goToCard('${esc(url)}')">
-          <div class="col-thumb">${thumb
-            ? `<img src="${esc(thumb)}" loading="lazy" alt=""
-                onerror="this.parentNode.innerHTML='<div class=col-fb>🏢</div>'">`
-            : `<div class="col-fb">🏢</div>`}
-          </div>
-          <div class="col-info">
-            <div class="col-src">${esc(src)}</div>
-            <div class="col-name">${esc(name)}</div>
-          </div>
-        </div>`;
-      }).join("")}
+function colOpen(url) { window.open(url, "_blank", "noopener"); }
+
+/* ─── notes history ──────────────────────── */
+async function renderNotes() {
+  const wrap = $("view-notes");
+  wrap.innerHTML = `<div class="spinner-wrap"><div class="spinner"></div></div>`;
+
+  try {
+    const notes = await PMI.loadAllNotes();
+    if (!notes.length) {
+      wrap.innerHTML = `<div class="empty">
+        <div class="empty-icon">📝</div>
+        <div class="empty-title">日誌がありません</div>
+        <div class="empty-sub">事例に感想を書くとここに記録されます</div>
+      </div>`;
+      return;
+    }
+
+    // build a lookup map: url → property info
+    const lookup = {};
+    st.today.forEach(p => { lookup[p.url] = p; });
+    Object.entries(st.hearts).forEach(([u, p]) => { if (!lookup[u]) lookup[u] = p; });
+
+    const html = notes.map(n => {
+      const p = lookup[n.property_url] || null;
+      const thumb = p?.photos?.[0]
+        ? `<img src="${esc(p.photos[0])}" alt="" loading="lazy">`
+        : `<div class="note-thumb-ph">🏢</div>`;
+      const source = esc(p?.source || "");
+      const name   = esc(p?.name   || n.property_url);
+      const dateStr = fmtDate(n.updated_at);
+      return `
+<div class="note-entry" onclick="window.open('${esc(n.property_url)}','_blank','noopener')">
+  <div class="note-thumb">${thumb}</div>
+  <div class="note-entry-body">
+    ${source ? `<div class="note-entry-source">${source}</div>` : ""}
+    <div class="note-entry-name">${name}</div>
+    <div class="note-entry-text">${esc(n.body)}</div>
+    <div class="note-entry-date">${dateStr}</div>
+  </div>
+</div>`;
+    }).join("");
+
+    wrap.innerHTML = `<div class="notes-section-header">感想の記録 — ${notes.length}件</div>${html}`;
+  } catch(e) {
+    wrap.innerHTML = `<div class="empty">
+      <div class="empty-icon">⚠️</div>
+      <div class="empty-title">読み込みエラー</div>
+      <div class="empty-sub">${esc(e.message)}</div>
     </div>`;
+  }
 }
 
-function goToCard(url) {
-  switchTab("today");
-  setTimeout(() => {
-    const el = $(`card-${url}`);
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, 60);
-}
-window.goToCard = goToCard;
-
-function renderColBadge() {
-  const cnt = Object.keys(st.hearts).length;
-  const b = $("tab-badge-col");
-  if (b) { b.className = cnt > 0 ? "tab-badge on" : "tab-badge"; b.textContent = cnt || ""; }
-}
-
-/* =====================================================================
-   タブ切替
-   ===================================================================== */
-function switchTab(tab) {
-  st.tab = tab;
-  ["today","col"].forEach(t => {
-    $(`view-${t}`).classList.toggle("on", t === tab);
-    $(`tab-${t}`).classList.toggle("on",  t === tab);
+/* ─── badges ─────────────────────────────── */
+function updateBadges() {
+  const n = st.colOrder.length;
+  const badge = s => s ? String(s) : "";
+  ["tab-badge-col","hn-badge-col"].forEach(id => {
+    const el = $(id); if (el) el.textContent = badge(n);
   });
-  if (tab === "col") renderCollections();
-}
-window.switchTab = switchTab;
-
-/* =====================================================================
-   XSS 対策
-   ===================================================================== */
-function esc(s) {
-  return String(s)
-    .replace(/&/g,"&amp;")
-    .replace(/</g,"&lt;")
-    .replace(/>/g,"&gt;")
-    .replace(/"/g,"&quot;")
-    .replace(/'/g,"&#39;");
 }
 
-/* =====================================================================
-   起動
-   ===================================================================== */
-document.addEventListener("DOMContentLoaded", init);
-})();
+/* ─── boot ───────────────────────────────── */
+document.addEventListener("DOMContentLoaded", () => {
+  $("view-today").innerHTML = `<div class="spinner-wrap"><div class="spinner"></div></div>`;
+  init();
+});
